@@ -24,6 +24,12 @@ Erste Runde: ca. 50 m, 4 s.
 - Münzreihen dichter (349 Münzen statt ca. 250), 13 Münzsäcke à 25 × Faktor (über Rampen, in Lücken, auf jeder Brücke, hinter dem Ziel)
 - Optik: größere, hellere Münzen, Lichtsäule über Säcken, leichte Vignette
 
+## Update 26.11. – Sound & Musik
+- Neue Sound-Engine: Hall, Echo, Stereo, Kompressor; jeder Effekt mehrschichtig (Crash = Bumms + Metall + Schrott-Klappern, Fass = hohles Blech, Reifen = Gummi-Boing, Kasse beim Kaufen)
+- Münz-Serien steigen in der Tonhöhe
+- Hintergrundmusik (eigener Loop, Garage ruhig, in der Fahrt mit Beat und Melodie), Musik-Knopf oben rechts
+- Rakete: eigener schneller Chiptune-„Turbo“-Jingle (Stern-Gefühl, eigene Melodie), Musik wird solange leiser
+
 ## Testwerkzeuge
 - `?auto` → Autopilot spielt sichtbar und kauft selbst (speichert nichts)
 - `?auto=view` → Testmodus ohne Autopilot-Kreislauf; in der Konsole: `__ss.setLv({...})`, `__ss.go()`, `__ss.shoot(1, 0)`, `__ss.advance(sek)` (spult vor, auch im Hintergrund-Tab)

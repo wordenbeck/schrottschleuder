@@ -149,6 +149,12 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .s-btn.danger em{color:#ff7b6b}
 .s-btn.close{justify-content:center;background:rgba(255,255,255,.16)}
 #vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse 75% 70% at 50% 45%,rgba(0,0,0,0) 55%,rgba(30,12,4,.38) 100%)}
+#musicBtn{position:fixed;right:24px;top:calc(22px + var(--st));z-index:5;pointer-events:auto}
+#musicBtn .slash{display:none;stroke:#ff7b6b}
+#musicBtn.off .slash{display:inline}
+#musicBtn.off svg{opacity:.75}
+.g-right{margin-right:70px}
+#hSpeedBox{right:94px!important}
 #fade{position:fixed;inset:0;background:#140f13;opacity:0;pointer-events:none;transition:opacity .28s}
 #fade.on{opacity:1}
 #autoBadge{position:fixed;left:50%;bottom:calc(8px + var(--sb));transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:#4fd88f;color:#05301a;font:800 12px Barlow;letter-spacing:2px;display:none}
@@ -225,6 +231,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
     <button class="s-btn close" id="sClose">Schließen</button>
   </div>
 </div>
+<button id="musicBtn" class="icon-btn glass" aria-label="Musik an/aus"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button>
 <div id="fade"></div>
 <div id="autoBadge">AUTOPILOT · TESTMODUS</div>
 <div id="loading">SCHROTTSCHLEUDER</div>
@@ -281,7 +288,7 @@ const cost = (u, L) => Math.round(u.base * Math.pow(u.grow, L) / 5) * 5;
 
 /* ================= Speicher ================= */
 const KEY = 'schrottschleuder.v1';
-const DEF = { coins: 0, best: 0, runs: 0, done: false, sound: true, lv: { sling: 0, wheels: 0, body: 0, rocket: 0, mult: 0 } };
+const DEF = { coins: 0, best: 0, runs: 0, done: false, sound: true, music: true, lv: { sling: 0, wheels: 0, body: 0, rocket: 0, mult: 0 } };
 function load() {
   if (AUTO) return structuredClone(DEF);
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return { ...structuredClone(DEF), ...d, lv: { ...DEF.lv, ...d.lv } }; } catch (e) {}
@@ -1004,53 +1011,220 @@ function resetTrackVisuals() {
   W.packs.forEach((k, i) => { IM.sackGlow.setMatrixAt(i, mat4(k.x, 0.07, -k.s)); IM.sackBeam.setMatrixAt(i, mat4(k.x, 0, -k.s)); });
 }
 
-/* ================= Ton (komplett erzeugt, keine Dateien) ================= */
-const A = { ctx: null, loop: {} };
+/* ================= Ton & Musik (komplett erzeugt, keine Dateien) ================= */
+const A = { ctx: null, loop: {}, streak: 0, lastCoin: 0 };
+const MUSIC_VOL = 0.34;
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+function impulse(C, dur, decay) {
+  const len = C.sampleRate * dur | 0, b = C.createBuffer(2, len, C.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); }
+  return b;
+}
 function auInit() {
   if (A.ctx) { if (A.ctx.state !== 'running') A.ctx.resume(); return; }
   const C = new (window.AudioContext || window.webkitAudioContext)(); A.ctx = C;
-  A.out = C.createGain(); A.out.gain.value = S.sound ? 0.8 : 0;
-  const comp = C.createDynamicsCompressor(); comp.threshold.value = -14; A.out.connect(comp); comp.connect(C.destination);
+  // Signalweg: Effekte (sfx) und Musik (mus → duck) → out → Kompressor → Lautsprecher; dazu Hall und Echo
+  const comp = C.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
+  A.out = C.createGain(); A.out.gain.value = S.sound ? 0.9 : 0; A.out.connect(comp); comp.connect(C.destination);
+  A.sfx = C.createGain(); A.sfx.connect(A.out);
+  A.mus = C.createGain(); A.mus.gain.value = S.music ? MUSIC_VOL : 0; A.mus.connect(A.out);
+  A.duck = C.createGain(); A.duck.connect(A.mus);
+  A.rev = C.createConvolver(); A.rev.buffer = impulse(C, 2.4, 2.8);
+  const rg = C.createGain(); rg.gain.value = 0.55; A.rev.connect(rg); rg.connect(A.out);
+  A.dly = C.createDelay(1); A.dly.delayTime.value = 0.22;
+  const dlf = C.createBiquadFilter(); dlf.type = 'lowpass'; dlf.frequency.value = 2600;
+  const fb = C.createGain(); fb.gain.value = 0.33; A.dly.connect(dlf); dlf.connect(fb); fb.connect(A.dly);
+  const dg = C.createGain(); dg.gain.value = 0.4; dlf.connect(dg); dg.connect(A.out);
   const len = C.sampleRate * 2, buf = C.createBuffer(1, len, C.sampleRate), d = buf.getChannelData(0);
   for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1; A.noise = buf;
-  const mk = (n, type, f, q) => { const src = C.createBufferSource(); src.buffer = buf; src.loop = true; const fl = C.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = C.createGain(); g.gain.value = 0; src.connect(fl).connect(g).connect(A.out); src.start(); A.loop[n] = { f: fl.frequency, g }; };
-  mk('roll', 'lowpass', 250, 0.8); mk('wind', 'bandpass', 800, 0.5); mk('rocket', 'bandpass', 420, 0.8); mk('water', 'bandpass', 1500, 1);
-  const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 55; const of = C.createBiquadFilter(); of.type = 'lowpass'; of.frequency.value = 500; const og = C.createGain(); og.gain.value = 0;
-  o.connect(of).connect(og).connect(A.out); o.start(); A.loop.stretch = { f: o.frequency, g: og };
+  // Dauer-Geräusche: Rollen, Schotter, Fahrtwind, Raketen-Röhren, Wasser, Gummi-Knarzen
+  const mk = (n, type, f, q, v = 1) => { const src = C.createBufferSource(); src.buffer = buf; src.loop = true; const fl = C.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = C.createGain(); g.gain.value = 0; const pre = C.createGain(); pre.gain.value = v; src.connect(fl).connect(pre).connect(g).connect(A.sfx); src.start(0, Math.random()); A.loop[n] = { f: fl.frequency, g }; return g; };
+  mk('roll', 'lowpass', 220, 0.9, 1.4); mk('gravel', 'bandpass', 3200, 0.7, 0.5); mk('wind', 'bandpass', 800, 0.5); mk('water', 'bandpass', 1500, 1);
+  const rk = mk('rocket', 'bandpass', 420, 0.8, 1.3);
+  const ro = C.createOscillator(); ro.type = 'sawtooth'; ro.frequency.value = 52; const rof = C.createBiquadFilter(); rof.type = 'lowpass'; rof.frequency.value = 240; const rog = C.createGain(); rog.gain.value = 0.5; ro.connect(rof).connect(rog).connect(rk); ro.start();
+  const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 55; const of = C.createBiquadFilter(); of.type = 'bandpass'; of.frequency.value = 900; of.Q.value = 6;
+  const og = C.createGain(); og.gain.value = 0; o.connect(of).connect(og).connect(A.sfx); o.start(); A.loop.stretch = { f: o.frequency, g: og };
 }
 function loopSet(n, gain, freq) { if (!A.ctx) return; const L = A.loop[n], t = A.ctx.currentTime; L.g.gain.setTargetAtTime(gain, t, 0.06); if (freq != null) L.f.setTargetAtTime(freq, t, 0.06); }
-function tone(f, d, type = 'sine', v = 0.2, f2 = null, delay = 0) {
-  const C = A.ctx; if (!C) return; const t = C.currentTime + delay;
-  const o = C.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d);
-  const g = C.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-  o.connect(g).connect(A.out); o.start(t); o.stop(t + d + 0.05);
+function route(g, dest, rev, dly, pan) {
+  let n = g;
+  if (pan && A.ctx.createStereoPanner) { const p = A.ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); n = p; }
+  n.connect(dest || A.sfx);
+  if (rev) { const r = A.ctx.createGain(); r.gain.value = rev; n.connect(r); r.connect(A.rev); }
+  if (dly) { const r = A.ctx.createGain(); r.gain.value = dly; n.connect(r); r.connect(A.dly); }
 }
-function nz(d, v, type, f, q = 1, delay = 0, f2 = null) {
-  const C = A.ctx; if (!C) return; const t = C.currentTime + delay;
-  const s = C.createBufferSource(); s.buffer = A.noise; const fl = C.createBiquadFilter(); fl.type = type; fl.frequency.setValueAtTime(f, t); fl.Q.value = q;
-  if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + d);
-  const g = C.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-  s.connect(fl).connect(g).connect(A.out); s.start(t, Math.random()); s.stop(t + d + 0.05);
+// Ein Ton: Oszillator → (Filter) → Hüllkurve → Ziel (+ Hall/Echo)
+function voice({ type = 'sine', f = 440, f2 = null, t = 0, at = null, a = 0.005, d = 0.3, v = 0.2, dest, rev = 0, dly = 0, filt = null, q = 1, detune = 0, vib = null, pan = 0 }) {
+  const C = A.ctx; if (!C) return; const t0 = at ?? C.currentTime + t;
+  const o = C.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + a + d); o.detune.value = detune;
+  if (vib) { const l = C.createOscillator(); l.frequency.value = vib[0]; const lg = C.createGain(); lg.gain.value = vib[1]; l.connect(lg).connect(o.frequency); l.start(t0); l.stop(t0 + a + d + 0.1); }
+  let n = o;
+  if (filt) { const fl = C.createBiquadFilter(); fl.type = filt[0]; fl.frequency.setValueAtTime(filt[1], t0); if (filt[2]) fl.frequency.exponentialRampToValueAtTime(filt[2], t0 + a + d); fl.Q.value = q; n.connect(fl); n = fl; }
+  const g = C.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0 + a); g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + d);
+  n.connect(g); route(g, dest, rev, dly, pan);
+  o.start(t0); o.stop(t0 + a + d + 0.05);
+}
+// Ein Rauschen: Rauschen → Filter → Hüllkurve
+function noise({ t = 0, at = null, a = 0.004, d = 0.3, v = 0.2, filt = ['lowpass', 1000], q = 1, dest, rev = 0, dly = 0, pan = 0, rate = 1 }) {
+  const C = A.ctx; if (!C) return; const t0 = at ?? C.currentTime + t;
+  const s = C.createBufferSource(); s.buffer = A.noise; s.playbackRate.value = rate;
+  const fl = C.createBiquadFilter(); fl.type = filt[0]; fl.frequency.setValueAtTime(filt[1], t0); if (filt[2]) fl.frequency.exponentialRampToValueAtTime(filt[2], t0 + a + d); fl.Q.value = q;
+  const g = C.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0 + a); g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + d);
+  s.connect(fl).connect(g); route(g, dest, rev, dly, pan);
+  s.start(t0, Math.random() * 1.5); s.stop(t0 + a + d + 0.05);
 }
 const SFX = {
-  twang(p) { tone(95 + p * 50, 0.6, 'triangle', 0.4, 38); tone(190 + p * 100, 0.3, 'sawtooth', 0.1, 70); nz(0.35, 0.3, 'bandpass', 2200, 0.8, 0, 300); },
-  coin() { tone(1318, 0.08, 'square', 0.045); tone(1976, 0.22, 'sine', 0.11, null, 0.05); },
-  pack() { [1047, 1319, 1568, 2093].forEach((f, i) => { tone(f, 0.18, 'square', 0.04, null, i * 0.05); tone(f * 2, 0.3, 'sine', 0.07, null, i * 0.05 + 0.02); }); nz(0.3, 0.12, 'highpass', 6000, 1, 0.1); },
-  knock(k) { nz(0.18, 0.32, 'lowpass', k === 'barrel' ? 1100 : 550, 1); tone(k === 'barrel' ? 170 : 85, 0.22, 'triangle', 0.24, 48); if (k === 'barrel') tone(430, 0.35, 'sine', 0.07, 390); if (k === 'crate') nz(0.12, 0.2, 'highpass', 2500); },
-  crash(s) { const v = Math.min(1, s / 14); nz(0.55, 0.45 * v + 0.15, 'lowpass', 1300, 0.8); nz(0.3, 0.22 * v + 0.05, 'highpass', 3200, 0.5); [313, 447, 671, 903].forEach((f, i) => tone(f, 0.45 + i * 0.1, 'square', 0.022 * v + 0.01, f * 0.93)); tone(68, 0.45, 'sine', 0.4 * v + 0.1, 34); },
-  land(s) { const v = Math.min(1, s / 12); tone(78, 0.28, 'sine', 0.35 * v + 0.05, 38); nz(0.22, 0.2 * v, 'lowpass', 420); tone(240, 0.12, 'square', 0.025 * v, 170); },
-  ramp() { tone(280, 0.4, 'sawtooth', 0.06, 880); nz(0.45, 0.18, 'bandpass', 900, 1, 0, 3200); },
-  boost() { tone(180, 0.55, 'sawtooth', 0.09, 760); nz(0.6, 0.28, 'bandpass', 700, 1, 0, 2600); },
-  splash() { nz(0.9, 0.45, 'lowpass', 2600, 0.7, 0, 280); nz(0.45, 0.2, 'bandpass', 650); },
-  oil() { tone(620, 0.45, 'sine', 0.09, 190); },
-  buy() { tone(880, 0.08, 'square', 0.05); tone(1318, 0.1, 'square', 0.05, null, 0.06); tone(1760, 0.32, 'sine', 0.12, null, 0.12); nz(0.18, 0.12, 'highpass', 5000, 1, 0.03); },
-  no() { tone(150, 0.16, 'square', 0.05, 110); },
-  click() { tone(520, 0.05, 'square', 0.04); },
-  record() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.38, 'triangle', 0.15, null, i * 0.09)); },
-  finish() { [392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.55, 'triangle', 0.14, null, i * 0.1)); nz(1.5, 0.12, 'highpass', 6000, 0.5, 0.3); },
-  whoosh() { nz(0.55, 0.22, 'bandpass', 400, 0.8, 0, 2200); },
+  click() { voice({ type: 'triangle', f: 1500, f2: 900, d: 0.05, v: 0.08 }); voice({ type: 'sine', f: 520, d: 0.05, v: 0.06 }); },
+  no() { voice({ type: 'square', f: 220, f2: 160, d: 0.1, v: 0.05, filt: ['lowpass', 1400] }); voice({ type: 'square', f: 165, f2: 110, t: 0.11, d: 0.18, v: 0.05, filt: ['lowpass', 1100] }); },
+  twang(p) {                                  // Gummi-Schnalzer: Wumms + wabbelndes Gummi + Luftzug
+    voice({ type: 'sine', f: 75 + p * 30, f2: 32, d: 0.55, v: 0.6 });
+    voice({ type: 'sawtooth', f: 170 + p * 90, f2: 55, d: 0.5, v: 0.18, filt: ['lowpass', 2600, 260], q: 7, vib: [17, 30] });
+    voice({ type: 'triangle', f: 340 + p * 220, f2: 110, d: 0.35, v: 0.08, vib: [23, 45] });
+    noise({ d: 0.55, v: 0.35, filt: ['bandpass', 500, 4500], q: 0.8, rev: 0.25 });
+  },
+  whoosh() { noise({ a: 0.08, d: 0.65, v: 0.25, filt: ['bandpass', 280, 2600], q: 1.2, rev: 0.25 }); },
+  coin() {                                    // Münze; in Serie jedes Mal einen Ton höher
+    const now = A.ctx ? A.ctx.currentTime : 0;
+    A.streak = now - A.lastCoin < 0.7 ? Math.min(A.streak + 1, 12) : 0; A.lastCoin = now;
+    const m = 83 + [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28][A.streak];
+    voice({ type: 'square', f: mtof(m - 5), d: 0.045, v: 0.045, filt: ['lowpass', 6000] });
+    voice({ type: 'square', f: mtof(m), t: 0.045, d: 0.22, v: 0.05, filt: ['lowpass', 7000], rev: 0.25, dly: 0.12 });
+    voice({ type: 'sine', f: mtof(m + 12), t: 0.045, d: 0.3, v: 0.045, rev: 0.3 });
+  },
+  pack() {                                    // Münzsack: schnelles Arpeggio + Glitzern + Bass
+    [0, 4, 7, 12, 16, 19, 24].forEach((s, i) => {
+      voice({ type: 'square', f: mtof(76 + s), t: i * 0.045, d: 0.14, v: 0.045, filt: ['lowpass', 5000], dly: 0.15 });
+      voice({ type: 'triangle', f: mtof(88 + s), t: i * 0.045 + 0.01, d: 0.3, v: 0.06, rev: 0.35 });
+    });
+    for (let i = 0; i < 10; i++) voice({ type: 'sine', f: mtof(96 + (Math.random() * 12 | 0)), t: 0.32 + i * 0.035, d: 0.12, v: 0.03, rev: 0.5, pan: rnd(0.6) });
+    voice({ type: 'sine', f: 110, f2: 55, d: 0.45, v: 0.32 });
+  },
+  knock(k) {
+    if (k === 'tire') {                       // Gummi-Boing
+      voice({ type: 'sine', f: 150, f2: 70, d: 0.25, v: 0.45 }); voice({ type: 'sine', f: 90, f2: 230, t: 0.03, d: 0.2, v: 0.14, vib: [25, 20] });
+      noise({ d: 0.12, v: 0.15, filt: ['lowpass', 700] });
+    } else if (k === 'barrel') {              // hohles Blechfass
+      voice({ type: 'sine', f: 95, f2: 60, d: 0.3, v: 0.45 });
+      [220, 348, 532, 811].forEach((f, i) => voice({ type: 'sine', f: f * (0.97 + Math.random() * 0.06), d: 0.65 - i * 0.1, v: 0.07, rev: 0.3 }));
+      noise({ d: 0.15, v: 0.25, filt: ['bandpass', 1800], q: 2 });
+    } else {                                  // Holz kracht und splittert
+      noise({ d: 0.08, v: 0.4, filt: ['highpass', 1800] }); noise({ t: 0.02, d: 0.25, v: 0.25, filt: ['bandpass', 700], q: 3 });
+      voice({ type: 'triangle', f: 120, f2: 60, d: 0.18, v: 0.35 });
+      for (let i = 0; i < 4; i++) noise({ t: 0.05 + i * 0.04 + Math.random() * 0.03, d: 0.05, v: 0.12, filt: ['bandpass', 2000 + Math.random() * 2000], q: 4, pan: rnd(0.5) });
+    }
+  },
+  crash(s) {                                  // Bumms + Metall-Klang + klappernder Schrott
+    const v = Math.min(1, s / 12) * 0.7 + 0.3;
+    voice({ type: 'sine', f: 78, f2: 28, d: 0.6, v: 0.75 * v });
+    noise({ d: 0.5, v: 0.5 * v, filt: ['lowpass', 2600, 300], q: 0.7, rev: 0.2 });
+    [287, 431, 612, 873, 1190, 1574].forEach(f => voice({ type: 'square', f: f * (0.98 + Math.random() * 0.04), f2: f * 0.92, d: 0.5 + Math.random() * 0.5, v: 0.018 * v, filt: ['bandpass', f * 1.5], q: 3, rev: 0.35, pan: rnd(0.5) }));
+    for (let i = 0; i < 8; i++) noise({ t: 0.08 + i * 0.06 + Math.random() * 0.05, d: 0.06, v: 0.15 * v * Math.random() + 0.02, filt: ['bandpass', 1500 + Math.random() * 4000], q: 5, pan: rnd(0.7) });
+  },
+  land(s) {                                   // Aufsetzen + Feder-Boing
+    const v = Math.min(1, s / 10);
+    voice({ type: 'sine', f: 72, f2: 34, d: 0.3, v: 0.5 * v + 0.1 }); noise({ d: 0.2, v: 0.25 * v, filt: ['lowpass', 500] });
+    voice({ type: 'triangle', f: 170, f2: 320, t: 0.05, d: 0.22, v: 0.07 * v, vib: [28, 35] });
+  },
+  ramp() { noise({ a: 0.05, d: 0.5, v: 0.25, filt: ['bandpass', 500, 3200], q: 1.5, rev: 0.2 }); voice({ type: 'square', f: mtof(67), d: 0.08, v: 0.05, filt: ['lowpass', 3000] }); voice({ type: 'square', f: mtof(74), t: 0.07, d: 0.2, v: 0.05, filt: ['lowpass', 3000], dly: 0.2 }); },
+  boost() {                                   // Synth-Riser + Zisch
+    voice({ type: 'sawtooth', f: 110, f2: 880, a: 0.02, d: 0.5, v: 0.11, filt: ['lowpass', 600, 6000], q: 8, rev: 0.2 });
+    voice({ type: 'sawtooth', f: 111.5, f2: 893, a: 0.02, d: 0.5, v: 0.09, filt: ['lowpass', 600, 6000], q: 8 });
+    noise({ a: 0.05, d: 0.6, v: 0.3, filt: ['bandpass', 400, 4200], q: 1 });
+  },
+  splash() {                                  // Platsch + Blubbern
+    noise({ d: 1.0, v: 0.5, filt: ['lowpass', 3600, 250], q: 0.7, rev: 0.3 }); noise({ d: 0.3, v: 0.3, filt: ['highpass', 2500] });
+    for (let i = 0; i < 9; i++) { const f = 300 + Math.random() * 700; voice({ type: 'sine', f, f2: f * 1.8, t: 0.15 + i * 0.07 + Math.random() * 0.05, d: 0.07, v: 0.06, pan: rnd(0.5) }); }
+  },
+  oil() { voice({ type: 'sine', f: 900, f2: 170, d: 0.65, v: 0.1, vib: [7, 25] }); noise({ d: 0.45, v: 0.15, filt: ['bandpass', 900, 300], q: 4 }); },
+  buy() {                                     // Kasse: Klack + Glocke + Münzgeklimper
+    noise({ d: 0.04, v: 0.3, filt: ['highpass', 3000] }); voice({ type: 'square', f: 200, d: 0.05, v: 0.06, filt: ['lowpass', 1500] });
+    [2093, 2637, 3136].forEach(f => voice({ type: 'sine', f, t: 0.07, d: 0.8, v: 0.055, rev: 0.4 }));
+    voice({ type: 'sine', f: 4186, t: 0.07, d: 0.4, v: 0.025, rev: 0.4 });
+    for (let i = 0; i < 5; i++) voice({ type: 'square', f: mtof(96 + (Math.random() * 7 | 0)), t: 0.12 + i * 0.05, d: 0.05, v: 0.02, pan: rnd(0.5) });
+  },
+  record() {                                  // Fanfare
+    [[60, 64, 67], [65, 69, 72], [67, 71, 74], [72, 76, 79, 84]].forEach((c, i) => c.forEach(m => {
+      voice({ type: 'sawtooth', f: mtof(m), t: i * 0.13, d: i === 3 ? 0.9 : 0.15, v: 0.035, filt: ['lowpass', 2800], rev: 0.35 });
+      voice({ type: 'square', f: mtof(m + 12), t: i * 0.13, d: i === 3 ? 0.6 : 0.1, v: 0.014, dly: 0.2 });
+    }));
+    voice({ type: 'sine', f: 65, t: 0.39, d: 0.6, v: 0.4 }); noise({ t: 0.39, d: 1.2, v: 0.1, filt: ['highpass', 7000], rev: 0.5 });
+  },
+  finish() {
+    [67, 72, 76, 79, 84, 79, 84, 88].forEach((m, i) => voice({ type: 'square', f: mtof(m), t: i * 0.12, d: i === 7 ? 1.2 : 0.12, v: 0.05, filt: ['lowpass', 4000], rev: 0.35, dly: 0.15 }));
+    [[48, 55, 64], [53, 60, 69], [55, 62, 71], [48, 60, 67, 76]].forEach((c, i) => c.forEach(m => voice({ type: 'sawtooth', f: mtof(m), t: i * 0.24, d: i === 3 ? 1.4 : 0.22, v: 0.03, filt: ['lowpass', 2000], rev: 0.4 })));
+    noise({ t: 0.7, d: 2, v: 0.12, filt: ['highpass', 6000], rev: 0.6 });
+  },
+  ignite() { noise({ d: 0.5, v: 0.45, filt: ['lowpass', 4000, 500], q: 0.7 }); voice({ type: 'sine', f: 60, f2: 130, d: 0.4, v: 0.4 }); voice({ type: 'sawtooth', f: 200, f2: 900, d: 0.25, v: 0.08, filt: ['lowpass', 3000] }); },
+  powerDown() { [84, 79, 76, 72, 67, 60].forEach((m, i) => voice({ type: 'square', f: mtof(m), t: i * 0.05, d: 0.07, v: 0.035, filt: ['lowpass', 3000] })); },
 };
-function soundOn(v) { S.sound = v; save(); if (A.out) A.out.gain.setTargetAtTime(v ? 0.8 : 0, A.ctx.currentTime, 0.05); $('sSoundV').textContent = v ? 'an' : 'aus'; }
+
+/* ---------- Musik: eigener Loop (Am7 – Fmaj7 – Cmaj7 – G) + Raketen-Turbo-Jingle ---------- */
+const MU = { next: 0, step: 0, turbo: false, hold: 0 };
+const SONG = {
+  bpm: 100,
+  chords: [[57, 60, 64, 67], [53, 57, 60, 64], [48, 52, 55, 59], [55, 59, 62, 65]],
+  bass: [45, 41, 36, 43],
+  mel: [[69, 0, 0, 72, 0, 0, 74, 0, 76, 0, 74, 0, 72, 0, 69, 0],
+        [0, 0, 72, 0, 74, 0, 0, 72, 69, 0, 67, 0, 69, 0, 0, 0],
+        [64, 0, 67, 0, 69, 0, 72, 0, 74, 0, 72, 0, 69, 0, 67, 0],
+        [67, 0, 0, 69, 0, 0, 71, 0, 74, 0, 0, 0, 71, 0, 67, 0]],
+};
+const TURBO = { bpm: 172, chords: [[60, 64, 67], [58, 62, 65], [53, 57, 60], [55, 59, 62]],
+  rhythm: [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1], arp: [0, 1, 2, 1, 2, 0, 1, 2, 0, 1, 2, 1, 2, 0, 1, 2] };
+const drum = {
+  kick(at, dest, v = 0.5) { voice({ at, type: 'sine', f: 130, f2: 42, d: 0.2, v, dest }); },
+  snare(at, dest, v = 0.16) { noise({ at, d: 0.16, v, filt: ['bandpass', 1900], q: 0.8, dest, rev: 0.12 }); voice({ at, type: 'triangle', f: 200, f2: 150, d: 0.08, v: v * 0.8, dest }); },
+  hat(at, dest, v = 0.03) { noise({ at, d: 0.04, v, filt: ['highpass', 8000], dest }); },
+  rim(at, dest) { voice({ at, type: 'triangle', f: 1700, d: 0.03, v: 0.035, dest }); },
+};
+function songStep(at, st) {
+  if (!S.music) return;
+  const bar = (st >> 4) % 4, i = st % 16, spb = 60 / SONG.bpm / 4, D = A.duck;
+  const run = mode === 'run' || mode === 'stop' || mode === 'aim';
+  if (i === 0) SONG.chords[bar].forEach((m, k) => {          // weiche Flächen
+    voice({ at, type: 'triangle', f: mtof(m), a: 0.35, d: spb * 15, v: 0.03, filt: ['lowpass', 1300], dest: D, pan: (k - 1.5) * 0.25 });
+    voice({ at, type: 'sawtooth', f: mtof(m), detune: 9, a: 0.5, d: spb * 14, v: 0.008, filt: ['lowpass', 900], dest: D, rev: 0.4 });
+  });
+  const bp = [0, -1, -1, 0, -1, -1, 12, -1, 0, -1, -1, 0, -1, 7, -1, -1][i];
+  if (bp >= 0) voice({ at, type: 'triangle', f: mtof(SONG.bass[bar] + bp), d: spb * 1.5, v: 0.17, dest: D });
+  if (i === 0 || i === 8 || (run && i === 10)) drum.kick(at, D, run ? 0.45 : 0.3);
+  if (run && (i === 4 || i === 12)) drum.snare(at, D);
+  if (!run && i === 12) drum.rim(at, D);
+  if (run ? i % 2 === 0 : i % 4 === 2) drum.hat(at, D, i % 4 === 2 ? 0.045 : 0.022);
+  const m = SONG.mel[bar][i];
+  if (run && m) voice({ at, type: 'square', f: mtof(m), d: spb * 1.8, v: 0.022, filt: ['lowpass', 2000], dest: D, dly: 0.25, rev: 0.2 });
+}
+function turboStep(at, st) {                                   // schneller Chiptune-Jingle während der Rakete
+  const bar = (st >> 4) % 4, i = st % 16, spb = 60 / TURBO.bpm / 4, ch = TURBO.chords[bar];
+  if (TURBO.rhythm[i]) {
+    const n = ch[TURBO.arp[i]] + 12 + (i >= 8 && i % 4 === 3 ? 12 : 0);
+    voice({ at, type: 'square', f: mtof(n), d: spb * 0.85, v: 0.055, filt: ['lowpass', 5200], dly: 0.08 });
+    voice({ at, type: 'square', f: mtof(n + 12), detune: 6, d: spb * 0.5, v: 0.012 });
+  }
+  if (i % 2 === 0) voice({ at, type: 'triangle', f: mtof(ch[0] - 24 + (i % 4 === 2 ? 12 : 0)), d: spb * 1.7, v: 0.22 });
+  if (i % 4 === 0) drum.kick(at, A.sfx, 0.4);
+  if (i === 4 || i === 12) drum.snare(at, A.sfx, 0.14);
+  if (i === 14) voice({ at, type: 'sine', f: 330, f2: 160, d: 0.12, v: 0.12 });        // Tom
+  drum.hat(at, A.sfx, i % 2 ? 0.015 : 0.03);
+  if (i % 4 === 3) voice({ at, type: 'triangle', f: mtof(ch[2] + 24), d: 0.05, v: 0.02, rev: 0.4 });
+}
+function musicTick() {
+  if (!A.ctx || A.ctx.state !== 'running') return;
+  const C = A.ctx, spb = 60 / (MU.turbo ? TURBO.bpm : SONG.bpm) / 4;
+  if (MU.next < C.currentTime) MU.next = C.currentTime + 0.03;
+  while (MU.next < C.currentTime + 0.12) { (MU.turbo && S.sound ? turboStep : songStep)(MU.next, MU.step); MU.next += spb; MU.step++; }
+}
+function setTurbo(on) {
+  if (MU.turbo === on) return;
+  MU.turbo = on; MU.step = 0;
+  if (A.ctx) { MU.next = A.ctx.currentTime + 0.02; A.duck.gain.setTargetAtTime(on ? 0.1 : 1, A.ctx.currentTime, 0.08); }
+}
+function soundOn(v) { S.sound = v; save(); if (A.out) A.out.gain.setTargetAtTime(v ? 0.9 : 0, A.ctx.currentTime, 0.05); $('sSoundV').textContent = v ? 'an' : 'aus'; }
+function musicOn(v) {
+  S.music = v; save();
+  if (A.mus) A.mus.gain.setTargetAtTime(v ? MUSIC_VOL : 0, A.ctx.currentTime, 0.1);
+  $('musicBtn').classList.toggle('off', !v);
+}
 
 /* ================= Spielzustand ================= */
 let mode = 'garage';           // garage | aim | run | stop | result
@@ -1130,7 +1304,7 @@ function doLaunch() {
 }
 function endRun() {
   mode = 'stop'; stopT = 0;
-  ['roll', 'wind', 'rocket', 'water'].forEach(n => loopSet(n, 0));
+  ['roll', 'gravel', 'wind', 'rocket', 'water'].forEach(n => loopSet(n, 0));
 }
 function showResult() {
   const e = earnings(car, S.lv);
@@ -1241,6 +1415,7 @@ $('rNext').addEventListener('click', () => { if (mode === 'result') { SFX.click(
 $('gearBtn').addEventListener('click', () => { SFX.click(); $('settings').classList.add('on'); $('sResetV').textContent = '…'; resetArm = false; });
 $('sClose').addEventListener('click', () => $('settings').classList.remove('on'));
 $('sSound').addEventListener('click', () => soundOn(!S.sound));
+$('musicBtn').addEventListener('click', () => { auInit(); musicOn(!S.music); SFX.click(); });
 $('sAuto').addEventListener('click', () => { location.search = '?auto'; });
 let resetArm = false;
 $('sReset').addEventListener('click', () => {
@@ -1301,6 +1476,10 @@ function tick(now) {
   const rocketOn = car.rocket && mode === 'run';
   CAR.flames.forEach(f => { f.visible = rocketOn; if (rocketOn) f.scale.set(1, 1, 0.8 + Math.random() * 0.5); });
   if (rocketOn) { const h = Math.atan2(car.vx, car.vs); for (const f of CAR.flames) { f.getWorldPosition(_cp); FX.flame(_cp.x, _cp.y, _cp.z, -Math.sin(h) * 8, Math.cos(h) * 8); } }
+  // Raketen-Turbo-Jingle (kurzes Loslassen beendet ihn nicht sofort)
+  if (rocketOn) { if (!MU.turbo) SFX.ignite(); setTurbo(true); MU.hold = 0.45; }
+  else if (MU.turbo) { MU.hold -= dt; if (MU.hold <= 0 || mode !== 'run') { setTurbo(false); SFX.powerDown(); } }
+  musicTick();
   // Staub und Spritzer
   if ((mode === 'run' || mode === 'stop') && !car.air && sp > 3) {
     const n = Math.random() < sp / 40 ? 1 : 0;
@@ -1318,13 +1497,14 @@ function tick(now) {
     traj.count = n; traj.instanceMatrix.needsUpdate = true;
     landRing.visible = true; landRing.position.set(x, 0.06, -s);
   } else if (mode === 'aim') { traj.count = 0; landRing.visible = false; }
-  if (mode === 'aim' && A.ctx) loopSet('stretch', pull * 0.06, 45 + pull * 70);
+  if (mode === 'aim' && A.ctx) loopSet('stretch', pull * 0.05, 38 + pull * 60 + Math.random() * 6);
 
   // Ton-Schleifen
   if (mode === 'run') {
     loopSet('roll', !car.air && !car.water ? Math.min(0.35, sp / 50) : 0, 160 + sp * 14);
+    loopSet('gravel', !car.air && !car.water ? Math.min(0.2, sp / 90) * (0.7 + Math.random() * 0.6) : 0, 2500 + sp * 20);
     loopSet('wind', Math.min(0.22, sp / 130) + (car.air ? 0.04 : 0), 500 + sp * 25);
-    loopSet('rocket', rocketOn ? 0.5 : 0, 380 + Math.random() * 80);
+    loopSet('rocket', rocketOn ? 0.32 : 0, 380 + Math.random() * 80);
     loopSet('water', car.water ? 0.35 : 0);
   }
 
@@ -1396,6 +1576,7 @@ buildSling();
 updateSling(0, 0, true);
 resize();
 soundOn(S.sound);
+musicOn(S.music);
 if (AUTO) $('autoBadge').style.display = 'block';
 camera.position.set(6, 3, 6);
 toGarage();
@@ -1404,7 +1585,7 @@ document.fonts?.ready.then(() => { setTimeout(() => { const l = $('loading'); if
 setTimeout(() => $('loading')?.remove(), 4000);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 
-window.__ss = { sim, advance, go: () => toAim(), shoot: (p = 1, y = 0) => { pull = p; yaw = y; doLaunch(); }, next: () => toGarage(), cam: camera, look: camLook, S: () => S, setLv: (lv) => { Object.assign(S.lv, lv); rebuildCar(); buildSling(); updateSling(0, 0, true); renderGarage(); }, coins: n => { S.coins = n; renderGarage(); }, W, car: () => car };
+window.__ss = { sim, advance, sfx: SFX, mu: MU, ctx: () => A.ctx, go: () => toAim(), shoot: (p = 1, y = 0) => { pull = p; yaw = y; doLaunch(); }, next: () => toGarage(), cam: camera, look: camLook, S: () => S, setLv: (lv) => { Object.assign(S.lv, lv); rebuildCar(); buildSling(); updateSling(0, 0, true); renderGarage(); }, coins: n => { S.coins = n; renderGarage(); }, W, car: () => car };
 </script>
 </body>
 </html>
