@@ -16,9 +16,13 @@ Lokal: Startbefehl `schrottschleuder` in `.claude/launch.json` (Port 8070)
 ## Messwerte Autopilot (`__ss.sim(200, skill)`)
 | Spieler | Runden bis Ziel | Spielzeit | längste Runde |
 |---|---|---|---|
-| gut (0.85) | 38 | 24 Min | 72 s |
-| mittel (0.6) | 37 | 23 Min | 66 s |
+| gut (0.85) | 25 | 17 Min | 72 s |
+| mittel (0.6) | 28 | 17 Min | 71 s |
 Erste Runde: ca. 50 m, 4 s.
+
+## Update 26.11. – mehr Münzen
+- Münzreihen dichter (349 Münzen statt ca. 250), 13 Münzsäcke à 25 × Faktor (über Rampen, in Lücken, auf jeder Brücke, hinter dem Ziel)
+- Optik: größere, hellere Münzen, Lichtsäule über Säcken, leichte Vignette
 
 ## Testwerkzeuge
 - `?auto` → Autopilot spielt sichtbar und kauft selbst (speichert nichts)

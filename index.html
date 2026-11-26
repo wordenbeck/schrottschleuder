@@ -148,6 +148,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .s-btn em{font-style:normal;color:var(--green)}
 .s-btn.danger em{color:#ff7b6b}
 .s-btn.close{justify-content:center;background:rgba(255,255,255,.16)}
+#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse 75% 70% at 50% 45%,rgba(0,0,0,0) 55%,rgba(30,12,4,.38) 100%)}
 #fade{position:fixed;inset:0;background:#140f13;opacity:0;pointer-events:none;transition:opacity .28s}
 #fade.on{opacity:1}
 #autoBadge{position:fixed;left:50%;bottom:calc(8px + var(--sb));transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:#4fd88f;color:#05301a;font:800 12px Barlow;letter-spacing:2px;display:none}
@@ -156,6 +157,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 </head>
 <body>
 <canvas id="gl"></canvas>
+<div id="vig"></div>
 
 <!-- Garage -->
 <div id="garage" class="screen">
@@ -251,7 +253,8 @@ const FIX = 1 / 120;                    // feste Physik-Schrittweite
 const CAR_R = 1.0;
 const ROCKET_A = 20 * K * K;
 const DRAG = 0.0021;
-const ELEV = 0.52;                      // Abschusswinkel (rad)
+const ELEV = 0.52;
+const PACK = 25;                        // Münzen pro Sack (vor Faktor)                      // Abschusswinkel (rad)
 
 /* Upgrade-Werte: Stufe L -> Wirkung */
 const v0 = L => (19 + 3.1 * L) * K;                       // m/s Startgeschwindigkeit
@@ -298,12 +301,13 @@ const KIND = {
 };
 function genWorld() {
   const R = rng(7), rr = (a, b) => a + (b - a) * R();
-  const W = { obs: [], coins: [], pads: [], ramps: [], oils: [], waters: [] };
+  const W = { obs: [], coins: [], pads: [], ramps: [], oils: [], waters: [], packs: [] };
+  const R2 = rng(13), pack = (x, s, y = 1.1, ch = 1) => { if (R2() < ch) W.packs.push({ x, s, y }); };
   W.waters.push({ s0: 430, s1: 478, bx: 0, bw: 3.6 }, { s0: 880, s1: 936, bx: 7.5, bw: 3.4 }, { s0: 1240, s1: 1296, bx: -7.5, bw: 3.2 });
   const nearWater = s => W.waters.some(w => s > w.s0 - 26 && s < w.s1 + 8);
   const add = (k, x, s, ex) => W.obs.push({ k, x, s, ...KIND[k], ...ex });
   const coinLine = (x0, x1, s0, s1, n, y = 0.8) => { for (let i = 0; i < n; i++) { const t = n > 1 ? i / (n - 1) : 0; W.coins.push({ x: lerp(x0, x1, t), s: lerp(s0, s1, t), y }); } };
-  coinLine(0, 0, 26, 50, 8);
+  coinLine(0, 0, 22, 56, 12);
   let s = 62;
   while (s < FINISH - 25) {
     const d = s / FINISH;
@@ -312,7 +316,8 @@ function genWorld() {
     if (p < 0.15) {                                    // Reifenwand mit Lücke
       const gap = rr(-9, 9), gw = 6 - d * 1.6;
       for (let x = -12.6; x <= 12.7; x += 2.1) if (Math.abs(x - gap) > gw / 2) add('tire', x + rr(-.2, .2), s, { stack: 1 + (R() * 2.2 | 0) });
-      coinLine(gap, gap, s - 6, s + 6, 5);
+      coinLine(gap, gap, s - 8, s + 8, 7);
+      pack(gap, s + 14, 1.1, 0.3);
     } else if (p < 0.29) {                             // Fässer-Haufen
       const cx = rr(-9, 9), n = 3 + (R() * (3 + d * 6) | 0);
       for (let i = 0; i < n; i++) add('barrel', clamp(cx + rr(-4, 4), -12.5, 12.5), s + rr(-4, 4), { c: R() * 4 | 0 });
@@ -322,37 +327,45 @@ function genWorld() {
     } else if (p < 0.53) {                             // Rampe + Münzbogen
       const x = rr(-8, 8);
       W.ramps.push({ x, s, w: 4.4 });
-      for (let i = 0; i < 9; i++) { const u = i / 8; W.coins.push({ x, s: s + 8 + u * 26, y: 0.9 + 4.2 * 4 * u * (1 - u) }); }
+      for (let i = 0; i < 13; i++) { const u = i / 12; W.coins.push({ x, s: s + 8 + u * 26, y: 0.9 + 4.2 * 4 * u * (1 - u) }); }
+      pack(x, s + 21, 5.6, 0.55);
     } else if (p < 0.63) {                             // Münz-Schlange
       const x0 = rr(-7, 7), a = rr(3, 6);
-      for (let i = 0; i < 10; i++) W.coins.push({ x: clamp(x0 + Math.sin(i * 0.6) * a, -12, 12), s: s + i * 2.6, y: 0.8 });
+      for (let i = 0; i < 14; i++) W.coins.push({ x: clamp(x0 + Math.sin(i * 0.6) * a, -12, 12), s: s + i * 2.2, y: 0.8 });
+      pack(clamp(x0 + Math.sin(14 * 0.6) * a, -12, 12), s + 33, 1.1, 0.25);
     } else if (p < 0.72) {                             // Boost-Feld
       const x = rr(-9, 9);
       W.pads.push({ x, s });
-      coinLine(x, x, s + 8, s + 20, 4);
+      coinLine(x, x, s + 8, s + 24, 6);
       if (R() < 0.5 + d * 0.4) add('block', clamp(x + (R() < .5 ? -4 : 4), -12.5, 12.5), s + 12);
     } else if (p < 0.80) {                             // Ölpfütze
       W.oils.push({ x: rr(-8, 8), s: s + 3, r: rr(2.6, 3.8) });
       if (R() < 0.6) add('barrel', rr(-10, 10), s + rr(8, 12), { c: 3 });
+      coinLine(W.oils[W.oils.length - 1].x, W.oils[W.oils.length - 1].x, s - 2, s + 8, 5);
     } else if (p < 0.91) {                             // Kistenwand
       const gap = rr(-8, 8), gw = 5.5 - d * 1.2;
       for (let x = -12.4; x <= 12.5; x += 1.75) if (Math.abs(x - gap) > gw / 2) add('crate', x, s + rr(-.3, .3), { ry: rr(-.3, .3) });
+      coinLine(gap, gap, s - 6, s + 4, 5); pack(gap, s + 10, 1.1, 0.3);
     } else {                                           // Beton-Slalom
       const side = R() < 0.5 ? -1 : 1;
       for (let x = -12.5; x <= -3.5; x += 1.9) add('block', x * side, s);
       for (let x = 3.5; x <= 12.5; x += 1.9) add('block', x * side, s + 26);
-      coinLine(6 * side, -6 * side, s + 4, s + 22, 6);
+      coinLine(6 * side, -6 * side, s + 4, s + 22, 9);
+      pack(-8 * side, s + 30, 1.1, 0.5);
     }
     s += rr(27, 38) - d * 9;
   }
   // Ziel-Gasse mit Münzen
-  coinLine(0, 0, FINISH - 20, FINISH + 30, 14, 0.9);
+  coinLine(0, 0, FINISH - 20, FINISH + 30, 18, 0.9);
+  for (const w of W.waters) { coinLine(w.bx, w.bx, w.s0 + 4, w.s1 - 4, 9, 1.1); W.packs.push({ x: w.bx, s: (w.s0 + w.s1) / 2, y: 1.2 }); }
+  W.packs.push({ x: 0, s: FINISH + 40, y: 1.2 });
   W.obs.sort((a, b) => a.s - b.s);
   return W;
 }
 function resetWorld(W) {
   for (const o of W.obs) o.alive = true;
   for (const c of W.coins) c.taken = false;
+  for (const p of W.packs) p.taken = false;
   for (const p of W.pads) p.used = false;
   for (const r of W.ramps) r.used = false;
   for (const o of W.oils) o.hit = false;
@@ -361,7 +374,7 @@ function resetWorld(W) {
 /* ================= Physik ================= */
 function newCar() {
   return { x: 0, y: 0, s: 0, vx: 0, vy: 0, vs: 0, steer: 0, fuel: 0, fuelMax: 0, rocket: false, slick: 0, stopT: 0, maxS: 0, picked: 0,
-    air: false, t: 0, water: false, finished: false, done: false, crashes: 0, launched: false };
+    air: false, t: 0, water: false, packs: 0, finished: false, done: false, crashes: 0, launched: false };
 }
 function launch(c, L, power, yaw) {
   const sp = v0(L.sling) * power, hor = sp * Math.cos(ELEV);
@@ -443,6 +456,11 @@ function step(c, W, L, inp, dt, ev) {
     const dx = k.x - c.x, dy = k.y - cy, ds = k.s - c.s;
     if (dx * dx + dy * dy + ds * ds < 3.2) { k.taken = true; c.picked++; ev('coin', c, 0, k); }
   }
+  for (const k of W.packs) {
+    if (k.taken || Math.abs(k.s - c.s) > 2.2) continue;
+    const dx = k.x - c.x, dy = k.y - cy, ds = k.s - c.s;
+    if (dx * dx + dy * dy + ds * ds < 5.5) { k.taken = true; c.packs++; ev('pack', c, 0, k); }
+  }
   if (!c.finished && c.s >= FINISH) { c.finished = true; ev('finish', c, sp); }
   if (c.s > FINISH + 140) { c.s = FINISH + 140; c.vs = -Math.abs(c.vs) * 0.15; c.vx *= 0.2; ev('crash', c, 20); }
   c.maxS = Math.max(c.maxS, c.s);
@@ -452,8 +470,8 @@ function step(c, W, L, inp, dt, ev) {
 }
 function earnings(c, L) {
   const m = mult(L.mult);
-  const dist = Math.round(Math.max(0, c.maxS) * 0.17 * m), pick = Math.round(c.picked * 3 * m);
-  return { dist, pick, m, bonus: 0, total: dist + pick };
+  const dist = Math.round(Math.max(0, c.maxS) * 0.17 * m), pick = Math.round(c.picked * 3 * m), packs = Math.round(c.packs * PACK * m);
+  return { dist, pick, packs, m, bonus: 0, total: dist + pick + packs };
 }
 
 /* ================= Autopilot ================= */
@@ -472,6 +490,7 @@ function bot(c, W, dt, mem, skill = 0.85) {
       for (const p of W.pads) { const ds = p.s - c.s; if (!p.used && ds > 0 && ds < look && Math.abs(path(ds) - p.x) < 1.6) cost -= 5; }
       for (const r of W.ramps) { const ds = r.s - c.s; if (!r.used && ds > 0 && ds < look && Math.abs(path(ds) - r.x) < r.w / 2 - 0.4) cost -= 4; }
       for (const k of W.coins) { const ds = k.s - c.s; if (!k.taken && ds > 0 && ds < look && k.y < 1.5 && Math.abs(path(ds) - k.x) < 1.2) cost -= 0.8; }
+      for (const k of W.packs) { const ds = k.s - c.s; if (!k.taken && ds > 0 && ds < look && k.y < 2 && Math.abs(path(ds) - k.x) < 1.6) cost -= 4; }
       for (const o of W.oils) { const ds = o.s - c.s; if (ds > 0 && ds < look && Math.abs(path(ds) - o.x) < o.r) cost += 0.6; }
       if (cost < best) { best = cost; bx = x; }
     }
@@ -616,7 +635,10 @@ const M = {
   hazard: std({ map: TEX.hazard, roughness: 0.7 }),
   concrete: std({ map: TEX.concrete, roughness: 0.9 }),
   metalFence: std({ map: TEX.metal, roughness: 0.6, metalness: 0.5 }),
-  coin: std({ color: '#ffc531', roughness: 0.25, metalness: 1, emissive: '#6a4200', emissiveIntensity: 0.5, envMapIntensity: 1.5 }),
+  coin: std({ color: '#ffcf3d', roughness: 0.2, metalness: 1, emissive: '#8a5800', emissiveIntensity: 0.9, envMapIntensity: 1.7 }),
+  sack: std({ color: '#d99a2b', roughness: 0.45, metalness: 0.55, emissive: '#5a3300', emissiveIntensity: 0.7, envMapIntensity: 1.4 }),
+  glow: new THREE.MeshBasicMaterial({ map: null, color: '#ffc531', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  beam: new THREE.MeshBasicMaterial({ color: '#ffd45a', transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
   water: phys({ color: '#2b8ea4', roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.92, envMapIntensity: 1.2, clearcoat: 1 }),
   shore: std({ color: '#93683f', roughness: 1 }),
   oil: phys({ color: '#0d0c10', roughness: 0.04, metalness: 0.6, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.6 }),
@@ -791,7 +813,21 @@ function buildTrack() {
   const wg = mergeGeometries([rbox(1.9, 0.8, 4.0, 0.12).translate(0, 0.55, 0), rbox(1.6, 0.6, 1.8, 0.12).translate(0, 1.2, 0.3)]);
   inst('wreck', wg, M.rustTint, L.wreck);
   inst('block', rbox(1.7, 1.1, 1.7, 0.08).translate(0, 0.55, 0), M.concrete, L.block);
-  inst('coin', cyl(0.42, 0.42, 0.09, 24).rotateX(Math.PI / 2), M.coin, W.coins.map(k => ({ m: mat4(k.x, k.y, -k.s) })), false);
+  inst('coin', cyl(0.52, 0.52, 0.11, 28).rotateX(Math.PI / 2), M.coin, W.coins.map(k => ({ m: mat4(k.x, k.y, -k.s) })), false);
+
+  // Münzsäcke: Sack + Bodenglanz + Lichtsäule
+  M.glow.map = TEX.dot;
+  const sackG = mergeGeometries([
+    new THREE.SphereGeometry(0.62, 20, 14).scale(1, 0.85, 1),
+    cyl(0.2, 0.3, 0.3, 14).translate(0, 0.6, 0),
+    new THREE.ConeGeometry(0.34, 0.36, 14).rotateX(Math.PI).translate(0, 0.9, 0),
+    new THREE.TorusGeometry(0.22, 0.06, 8, 18).rotateX(Math.PI / 2).translate(0, 0.66, 0),
+    cyl(0.3, 0.3, 0.08, 20).rotateX(Math.PI / 2).translate(0, 0, 0.6),
+  ].map(g => g.toNonIndexed ? g.toNonIndexed() : g));
+  inst('sack', sackG, M.sack, W.packs.map(k => ({ m: mat4(k.x, k.y, -k.s) })), true);
+  inst('sackGlow', new THREE.PlaneGeometry(4, 4).rotateX(-Math.PI / 2), M.glow, W.packs.map(k => ({ m: mat4(k.x, 0.07, -k.s) })), false);
+  inst('sackBeam', cyl(0.5, 0.9, 14, 16, ).translate(0, 7, 0), M.beam, W.packs.map(k => ({ m: mat4(k.x, 0, -k.s) })), false);
+  IM.sackGlow.receiveShadow = IM.sackBeam.receiveShadow = false;
 
   // Rampen
   for (const r of W.ramps) {
@@ -965,6 +1001,7 @@ function resetTrackVisuals() {
   for (const o of W.obs) for (const p of o.parts) IM[p.k].setMatrixAt(p.i, p.base);
   for (const k of Object.keys(IM)) IM[k].instanceMatrix.needsUpdate = true;
   W.coins.forEach((k, i) => IM.coin.setMatrixAt(i, mat4(k.x, k.y, -k.s)));
+  W.packs.forEach((k, i) => { IM.sackGlow.setMatrixAt(i, mat4(k.x, 0.07, -k.s)); IM.sackBeam.setMatrixAt(i, mat4(k.x, 0, -k.s)); });
 }
 
 /* ================= Ton (komplett erzeugt, keine Dateien) ================= */
@@ -998,6 +1035,7 @@ function nz(d, v, type, f, q = 1, delay = 0, f2 = null) {
 const SFX = {
   twang(p) { tone(95 + p * 50, 0.6, 'triangle', 0.4, 38); tone(190 + p * 100, 0.3, 'sawtooth', 0.1, 70); nz(0.35, 0.3, 'bandpass', 2200, 0.8, 0, 300); },
   coin() { tone(1318, 0.08, 'square', 0.045); tone(1976, 0.22, 'sine', 0.11, null, 0.05); },
+  pack() { [1047, 1319, 1568, 2093].forEach((f, i) => { tone(f, 0.18, 'square', 0.04, null, i * 0.05); tone(f * 2, 0.3, 'sine', 0.07, null, i * 0.05 + 0.02); }); nz(0.3, 0.12, 'highpass', 6000, 1, 0.1); },
   knock(k) { nz(0.18, 0.32, 'lowpass', k === 'barrel' ? 1100 : 550, 1); tone(k === 'barrel' ? 170 : 85, 0.22, 'triangle', 0.24, 48); if (k === 'barrel') tone(430, 0.35, 'sine', 0.07, 390); if (k === 'crate') nz(0.12, 0.2, 'highpass', 2500); },
   crash(s) { const v = Math.min(1, s / 14); nz(0.55, 0.45 * v + 0.15, 'lowpass', 1300, 0.8); nz(0.3, 0.22 * v + 0.05, 'highpass', 3200, 0.5); [313, 447, 671, 903].forEach((f, i) => tone(f, 0.45 + i * 0.1, 'square', 0.022 * v + 0.01, f * 0.93)); tone(68, 0.45, 'sine', 0.4 * v + 0.1, 34); },
   land(s) { const v = Math.min(1, s / 12); tone(78, 0.28, 'sine', 0.35 * v + 0.05, 38); nz(0.22, 0.2 * v, 'lowpass', 420); tone(240, 0.12, 'square', 0.025 * v, 170); },
@@ -1042,6 +1080,12 @@ function onEv(type, c, val, o) {
     case 'ramp': SFX.ramp(); callout('SPRUNG!', '#ffc53a'); break;
     case 'boost': SFX.boost(); callout('BOOST!', '#ff8a3a'); for (let i = 0; i < 18; i++) FX.flame(x + rnd(1), 0.4, z + 2, rnd(2), 6); break;
     case 'coin': SFX.coin(); FX.coin(o.x, o.y, -o.s); IM.coin.setMatrixAt(W.coins.indexOf(o), _m.makeScale(0, 0, 0)); IM.coin.instanceMatrix.needsUpdate = true; bumpCoins(); break;
+    case 'pack': {
+      SFX.pack(); FX.coin(o.x, o.y, -o.s); FX.coin(o.x, o.y + 0.5, -o.s); FX.coin(o.x, o.y, -o.s);
+      const i = W.packs.indexOf(o); _m.makeScale(0, 0, 0);
+      for (const k of ['sack', 'sackGlow', 'sackBeam']) { IM[k].setMatrixAt(i, _m); IM[k].instanceMatrix.needsUpdate = true; }
+      callout('+' + fmt(PACK * mult(S.lv.mult)), '#ffc53a'); bumpCoins(); break;
+    }
     case 'splash': SFX.splash(); FX.splash(x, 0.1, z, 40, 1.2); callout('PLATSCH!', '#7cd4ff'); shake = Math.max(shake, 0.4); break;
     case 'oil': SFX.oil(); callout('ÖL!', '#c9b7ff'); break;
     case 'wall': if (val > 2) { SFX.knock('crate'); FX.sparks(x + Math.sign(x) * 1, y + 0.6, z, 10); shake = Math.max(shake, 0.2); } break;
@@ -1099,7 +1143,7 @@ function showResult() {
   $('rBadge').textContent = lastRun.fin ? 'ZIEL ERREICHT' : 'NEUER REKORD';
   if (lastRun.fin) $('rBadge').classList.add('on');
   const row = (l, v, cls = '') => `<div class="${cls}"><span>${l}</span><b>${v}</b></div>`;
-  $('rRows').innerHTML = row('Strecke', '<i class="coin"></i>' + fmt(e.dist)) + row('Eingesammelt (' + car.picked + ')', '<i class="coin"></i>' + fmt(e.pick)) +
+  $('rRows').innerHTML = row('Strecke', '<i class="coin"></i>' + fmt(e.dist)) + row('Eingesammelt (' + car.picked + ')', '<i class="coin"></i>' + fmt(e.pick)) + (car.packs ? row('Münzsäcke (' + car.packs + ')', '<i class="coin"></i>' + fmt(e.packs)) : '') +
     (e.m > 1 ? row('Multiplikator', '×' + e.m.toLocaleString('de-DE')) : '') + (e.bonus ? row('Ziel-Bonus', '<i class="coin"></i>' + fmt(e.bonus)) : '') +
     row('Gesamt', '<i class="coin"></i><span id="rTot">0</span>', 'tot');
   countUp($('rDist'), 0, Math.round(Math.max(0, car.maxS)), 700);
@@ -1288,6 +1332,9 @@ function tick(now) {
   const ca = camT * 2.4;
   W.coins.forEach((k, i) => { if (!k.taken && Math.abs(k.s - car.s) < 260) { _e.set(0, ca + k.s * 0.2, 0); _q.setFromEuler(_e); _p.set(k.x, k.y + Math.sin(ca + k.s) * 0.1, -k.s); _s.set(1, 1, 1); _m.compose(_p, _q, _s); IM.coin.setMatrixAt(i, _m); } });
   IM.coin.instanceMatrix.needsUpdate = true;
+  W.packs.forEach((k, i) => { if (!k.taken && Math.abs(k.s - car.s) < 300) { _e.set(0, camT * 1.5 + i, 0); _q.setFromEuler(_e); _p.set(k.x, k.y + Math.sin(camT * 2.5 + i) * 0.15, -k.s); _s.set(1, 1, 1); _m.compose(_p, _q, _s); IM.sack.setMatrixAt(i, _m); } });
+  IM.sack.instanceMatrix.needsUpdate = true;
+  M.beam.opacity = 0.12 + Math.sin(camT * 3) * 0.04;
   M.pad.emissiveIntensity = 0.9 + Math.sin(camT * 8) * 0.5;
   flagCloth.rotation.y = Math.sin(camT * 3) * 0.15;
   updateDebris(sdt);
@@ -1332,7 +1379,7 @@ function tick(now) {
     const d = Math.max(0, car.maxS);
     $('hDist').textContent = fmt(d);
     $('hSpeed').textContent = fmt(sp * 3.6);
-    $('hCoins').textContent = car.picked;
+    $('hCoins').textContent = fmt(earnings(car, S.lv).pick + earnings(car, S.lv).packs);
     const pct = v => Math.min(100, v / FINISH * 100) + '%';
     $('hFill').style.width = pct(d); $('hCar').style.left = pct(d);
     $('hRec').style.left = pct(S.best); $('hRec').style.display = S.best > 15 ? 'block' : 'none';
