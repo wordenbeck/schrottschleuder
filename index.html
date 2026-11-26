@@ -261,6 +261,8 @@ const CAR_R = 1.0;
 const ROCKET_A = 20 * K * K;
 const DRAG = 0.0021;
 const ELEV = 0.52;
+const BOOST = 9;  
+const DIST_COIN = 0.12;                // Münzen pro Meter
 const PACK = 25;                        // Münzen pro Sack (vor Faktor)                      // Abschusswinkel (rad)
 
 /* Upgrade-Werte: Stufe L -> Wirkung */
@@ -278,11 +280,11 @@ const ICO = {
   mult: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>'
 };
 const UPG = [
-  { id: 'sling',  name: 'Schleuder',  max: 12, base: 20, grow: 1.6,  label: 'Start',   val: L => fmt(v0(L) * 3.6) + ' km/h' },
-  { id: 'wheels', name: 'Räder',      max: 12, base: 25, grow: 1.6,  label: 'Rollen',  val: L => fmt(100 * mu(0) / mu(L)) + ' %' },
-  { id: 'body',   name: 'Karosserie', max: 10, base: 30, grow: 1.65, label: 'Schutz',  val: L => fmt(armor(L) * 100) + ' %' },
-  { id: 'rocket', name: 'Rakete',     max: 10, base: 60, grow: 1.6,  label: 'Schub',   val: L => L ? fuel(L).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' s' : '–' },
-  { id: 'mult',   name: 'Münzen',     max: 8,  base: 45, grow: 1.8,  label: 'Faktor',  val: L => '×' + mult(L).toLocaleString('de-DE', { maximumFractionDigits: 1 }) },
+  { id: 'sling',  name: 'Schleuder',  max: 12, base: 20, grow: 1.72, label: 'Start',   val: L => fmt(v0(L) * 3.6) + ' km/h' },
+  { id: 'wheels', name: 'Räder',      max: 12, base: 25, grow: 1.72, label: 'Rollen',  val: L => fmt(100 * mu(0) / mu(L)) + ' %' },
+  { id: 'body',   name: 'Karosserie', max: 10, base: 30, grow: 1.75, label: 'Schutz',  val: L => fmt(armor(L) * 100) + ' %' },
+  { id: 'rocket', name: 'Rakete',     max: 10, base: 60, grow: 1.72, label: 'Schub',   val: L => L ? fuel(L).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' s' : '–' },
+  { id: 'mult',   name: 'Münzen',     max: 8,  base: 45, grow: 1.9,  label: 'Faktor',  val: L => '×' + mult(L).toLocaleString('de-DE', { maximumFractionDigits: 1 }) },
 ];
 const cost = (u, L) => Math.round(u.base * Math.pow(u.grow, L) / 5) * 5;
 
@@ -366,6 +368,19 @@ function genWorld() {
   coinLine(0, 0, FINISH - 20, FINISH + 30, 18, 0.9);
   for (const w of W.waters) { coinLine(w.bx, w.bx, w.s0 + 4, w.s1 - 4, 9, 1.1); W.packs.push({ x: w.bx, s: (w.s0 + w.s1) / 2, y: 1.2 }); }
   W.packs.push({ x: 0, s: FINISH + 40, y: 1.2 });
+  // Zusätzliche Boost-Felder etwa alle 50 m an freien Stellen (eigener Zufall, Strecke bleibt sonst gleich)
+  const R3 = rng(21);
+  const free = (x, s) => !W.obs.some(o => o.s > s - 4 && o.s < s + 10 && Math.abs(o.x - x) < o.r + 2) && !W.oils.some(o => Math.abs(o.s - s) < 8 && Math.abs(o.x - x) < o.r + 2)
+    && !W.ramps.some(r => Math.abs(r.s - s) < 8) && !W.pads.some(p => Math.abs(p.s - s) < 14);
+  for (let s = 85; s < FINISH - 30; s += 42 + R3() * 18) {
+    if (nearWater(s)) continue;
+    let x;
+    for (const ds of [0, 6, -6, 12]) { const xs = [-10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10].sort(() => R3() - 0.5); x = xs.find(x => free(x, s + ds)); if (x !== undefined) { s += ds; break; } }
+    if (x === undefined) continue;
+    W.pads.push({ x, s });
+    if (R3() < 0.35 && free(x, s + 9)) W.pads.push({ x, s: s + 9 });          // Boost-Kette
+  }
+  W.pads.sort((a, b) => a.s - b.s);
   W.obs.sort((a, b) => a.s - b.s);
   return W;
 }
@@ -453,7 +468,7 @@ function step(c, W, L, inp, dt, ev) {
       r.used = true; c.air = true; c.vy = 3.5 * K + 0.32 * sp; c.y = 0.05; ev('ramp', c, sp, r);
     }
     for (const p of W.pads) if (!p.used && c.s > p.s && c.s < p.s + 5 && Math.abs(c.x - p.x) < 1.8) {
-      p.used = true; const hh = Math.atan2(c.vx, c.vs); c.vx += Math.sin(hh) * 10 * K; c.vs += Math.cos(hh) * 10 * K; ev('boost', c, sp, p);
+      p.used = true; const hh = Math.atan2(c.vx, c.vs), bst = BOOST * K * Math.max(0.25, 1 - sp / (40 * K)); c.vx += Math.sin(hh) * bst; c.vs += Math.cos(hh) * bst; ev('boost', c, sp, p);
     }
     for (const o of W.oils) { const dx = c.x - o.x, ds = c.s - o.s; if (dx * dx + ds * ds < o.r * o.r) { c.slick = 0.8; if (!o.hit) { o.hit = true; ev('oil', c, sp, o); } } }
   }
@@ -477,7 +492,7 @@ function step(c, W, L, inp, dt, ev) {
 }
 function earnings(c, L) {
   const m = mult(L.mult);
-  const dist = Math.round(Math.max(0, c.maxS) * 0.17 * m), pick = Math.round(c.picked * 3 * m), packs = Math.round(c.packs * PACK * m);
+  const dist = Math.round(Math.max(0, c.maxS) * DIST_COIN * m), pick = Math.round(c.picked * 3 * m), packs = Math.round(c.packs * PACK * m);
   return { dist, pick, packs, m, bonus: 0, total: dist + pick + packs };
 }
 

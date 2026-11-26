@@ -16,8 +16,8 @@ Lokal: Startbefehl `schrottschleuder` in `.claude/launch.json` (Port 8070)
 ## Messwerte Autopilot (`__ss.sim(200, skill)`)
 | Spieler | Runden bis Ziel | Spielzeit | längste Runde |
 |---|---|---|---|
-| gut (0.85) | 25 | 17 Min | 72 s |
-| mittel (0.6) | 28 | 17 Min | 71 s |
+| gut (0.85) | 24–26 | 13–14 Min | 71 s |
+| mittel (0.6) | 23–25 | 14–17 Min | 77 s |
 Erste Runde: ca. 50 m, 4 s.
 
 ## Update 26.11. – mehr Münzen
@@ -29,6 +29,11 @@ Erste Runde: ca. 50 m, 4 s.
 - Münz-Serien steigen in der Tonhöhe
 - Hintergrundmusik (eigener Loop, Garage ruhig, in der Fahrt mit Beat und Melodie), Musik-Knopf oben rechts
 - Rakete: eigener schneller Chiptune-„Turbo“-Jingle (Stern-Gefühl, eigene Melodie), Musik wird solange leiser
+
+## Update 26.11. – mehr Boost-Pfeile
+- 31 Boost-Felder statt 7, etwa alle 50 m an freien Stellen, teils als Doppel-Kette (eigener Zufall rng(21), Strecke sonst unverändert)
+- Boost wirkt voll bei langsamem Auto, bei sehr hohem Tempo nur noch 25 % (verhindert Endlos-Läufe)
+- Ausgleich: höhere Upgrade-Stufen etwas teurer (Wachstum 1,72–1,9), Münzen pro Meter 0,12
 
 ## Testwerkzeuge
 - `?auto` → Autopilot spielt sichtbar und kauft selbst (speichert nichts)
