@@ -11,9 +11,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,800;1,900&family=Barlow:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="fonts/fonts.css" rel="stylesheet">
 <title>Schrottschleuder</title>
 <style>
 :root{--panel:rgba(26,20,26,.74);--line:rgba(255,255,255,.1);--orange:#ff6b1a;--gold:#ffc53a;--cream:#fff3e0;--muted:rgba(255,243,224,.6);--green:#4fd88f;
@@ -237,8 +235,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 <div id="loading">SCHROTTSCHLEUDER</div>
 
 <script type="importmap">{ "imports": {
-  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }</script>
+  "three": "./vendor/three/three.module.js",
+  "three/addons/": "./vendor/three/addons/" } }</script>
 <script type="module">
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
